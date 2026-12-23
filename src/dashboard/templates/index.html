@@ -511,6 +511,15 @@
     <script>
         let allProducts = [];
 
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
         // Sample prompt click
         document.querySelectorAll('.sample-prompt').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -697,7 +706,7 @@
                     Swal.fire({
                         icon: 'success',
                         title: 'تم رفع المنتجات بنجاح!',
-                        html: `<div class="text-right whitespace-pre-line text-sm">${data.message}</div>`
+                        html: `<div class="text-right whitespace-pre-line text-sm">${escapeHtml(data.message)}</div>`
                     });
                     document.getElementById('newProductsInput').value = '';
                     loadProducts();
@@ -745,19 +754,19 @@
 
                         return `
                             <tr class="hover:bg-slate-50">
-                                <td class="p-3 text-slate-500 font-mono text-[11px]">${log.created_at}</td>
+                                <td class="p-3 text-slate-500 font-mono text-[11px]">${escapeHtml(log.created_at)}</td>
                                 <td class="p-3 font-bold text-slate-800 flex items-center gap-1.5">
                                     <span class="w-6 h-6 rounded-full bg-slate-200 text-slate-600 text-[10px] flex items-center justify-center font-bold">
-                                        ${log.username.slice(0, 2).toUpperCase()}
+                                        ${escapeHtml((log.username || '').slice(0, 2).toUpperCase())}
                                     </span>
-                                    ${log.username}
+                                    ${escapeHtml(log.username)}
                                 </td>
                                 <td class="p-3">
                                     <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${actionColor}">
-                                        ${log.action}
+                                        ${escapeHtml(log.action)}
                                     </span>
                                 </td>
-                                <td class="p-3 text-slate-700 leading-relaxed">${log.details}</td>
+                                <td class="p-3 text-slate-700 leading-relaxed">${escapeHtml(log.details)}</td>
                             </tr>
                         `;
                     }).join('');
@@ -775,7 +784,7 @@
                     const select = document.getElementById('logsUserFilter');
                     const cur = select.value;
                     select.innerHTML = '<option value="all">جميع المستخدمين</option>' +
-                        data.users.map(u => `<option value="${u.username}">${u.name} (@${u.username})</option>`).join('');
+                        data.users.map(u => `<option value="${escapeHtml(u.username)}">${escapeHtml(u.name)} (@${escapeHtml(u.username)})</option>`).join('');
                     select.value = cur;
                 }
             } catch (e) {}
@@ -806,14 +815,14 @@
 
                         const deleteBtn = isMainAdmin
                             ? '<span class="text-slate-300 text-[11px]">المدير الأساسي</span>'
-                            : `<button onclick="deleteUser(${u.id}, '${u.username}')" class="px-2.5 py-1 text-rose-600 hover:bg-rose-50 rounded border border-rose-200 transition text-[11px]">حذف</button>`;
+                            : `<button onclick="deleteUser(${Number(u.id)}, '${escapeQuotes(u.username)}')" class="px-2.5 py-1 text-rose-600 hover:bg-rose-50 rounded border border-rose-200 transition text-[11px]">حذف</button>`;
 
                         return `
                             <tr class="hover:bg-slate-50">
-                                <td class="p-3 font-bold text-slate-800">${u.name}</td>
-                                <td class="p-3 font-mono text-slate-600">@${u.username}</td>
+                                <td class="p-3 font-bold text-slate-800">${escapeHtml(u.name)}</td>
+                                <td class="p-3 font-mono text-slate-600">@${escapeHtml(u.username)}</td>
                                 <td class="p-3">${roleBadge}</td>
-                                <td class="p-3 text-slate-400 text-[11px] font-mono">${u.created_at}</td>
+                                <td class="p-3 text-slate-400 text-[11px] font-mono">${escapeHtml(u.created_at)}</td>
                                 <td class="p-3 text-center">${deleteBtn}</td>
                             </tr>
                         `;
@@ -936,21 +945,21 @@
                 return `
                     <tr class="hover:bg-slate-50/70 transition">
                         <td class="p-4 flex items-center gap-3">
-                            <img src="${imgUrl}" class="w-12 h-12 object-cover rounded-lg border border-slate-200" alt="${p.title}" />
+                            <img src="${escapeHtml(imgUrl)}" loading="lazy" decoding="async" class="w-12 h-12 object-cover rounded-lg border border-slate-200" alt="${escapeHtml(p.title)}" />
                             <div>
-                                <h4 class="font-bold text-slate-800 line-clamp-1">${p.title}</h4>
-                                <span class="text-[11px] text-slate-400">ID: ${p.id}</span>
+                                <h4 class="font-bold text-slate-800 line-clamp-1">${escapeHtml(p.title)}</h4>
+                                <span class="text-[11px] text-slate-400">ID: ${escapeHtml(p.id)}</span>
                             </div>
                         </td>
-                        <td class="p-4 font-mono font-bold text-slate-700">${price} ج.م</td>
-                        <td class="p-4 text-xs text-slate-500 max-w-xs truncate">${p.metafields_global_title_tag || '—'}</td>
+                        <td class="p-4 font-mono font-bold text-slate-700">${escapeHtml(price)} ج.م</td>
+                        <td class="p-4 text-xs text-slate-500 max-w-xs truncate">${escapeHtml(p.metafields_global_title_tag || '—')}</td>
                         <td class="p-4">${seoBadge}</td>
                         <td class="p-4 text-center">
                             <div class="inline-flex items-center gap-1.5">
-                                <button onclick="openPriceModal('${p.id}', '${escapeQuotes(p.title)}', '${price}')" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition" title="تعديل السعر">
+                                <button onclick="openPriceModal('${escapeQuotes(String(p.id))}', '${escapeQuotes(p.title)}', '${escapeQuotes(String(price))}')" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-semibold transition" title="تعديل السعر">
                                     <i class="fa-solid fa-tag text-emerald-600"></i> السعر
                                 </button>
-                                <button onclick="optimizeProductSeo('${p.id}', '${escapeQuotes(p.title)}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-semibold transition" title="تحسين السيو بالذكاء الاصطناعي">
+                                <button onclick="optimizeProductSeo('${escapeQuotes(String(p.id))}', '${escapeQuotes(p.title)}')" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-semibold transition" title="تحسين السيو بالذكاء الاصطناعي">
                                     <i class="fa-solid fa-sparkles"></i> تحسين SEO
                                 </button>
                             </div>
@@ -1036,7 +1045,7 @@
                     Swal.fire({
                         icon: 'success',
                         title: 'تم تنفيذ الأمر!',
-                        html: `<div class="text-right whitespace-pre-line text-sm">${data.message}</div>`
+                        html: `<div class="text-right whitespace-pre-line text-sm">${escapeHtml(data.message)}</div>`
                     });
                     document.getElementById('userPromptInput').value = '';
                     loadProducts();
@@ -1092,9 +1101,9 @@
                         title: 'تم تحسين الـ SEO في شوبيفاي!',
                         html: `
                             <div class="text-right text-sm space-y-2">
-                                <p><strong>العنوان (Title):</strong> ${data.seo.seo_title}</p>
-                                <p><strong>الوصف (Meta Description):</strong> ${data.seo.seo_description}</p>
-                                <p><strong>الكلمات المفتاحية:</strong> ${data.seo.tags.join(', ')}</p>
+                                <p><strong>العنوان (Title):</strong> ${escapeHtml(data.seo.seo_title)}</p>
+                                <p><strong>الوصف (Meta Description):</strong> ${escapeHtml(data.seo.seo_description)}</p>
+                                <p><strong>الكلمات المفتاحية:</strong> ${escapeHtml((data.seo.tags || []).join(', '))}</p>
                             </div>
                         `
                     });
@@ -1107,11 +1116,15 @@
             }
         }
 
-        // Table search filter
+        // Table search filter (debounced 150ms)
+        let searchDebounceTimer = null;
         document.getElementById('tableSearchInput').addEventListener('input', (e) => {
+            clearTimeout(searchDebounceTimer);
             const q = e.target.value.toLowerCase();
-            const filtered = allProducts.filter(p => p.title.toLowerCase().includes(q));
-            renderProducts(filtered);
+            searchDebounceTimer = setTimeout(() => {
+                const filtered = allProducts.filter(p => (p.title || '').toLowerCase().includes(q));
+                renderProducts(filtered);
+            }, 150);
         });
 
         document.getElementById('refreshProductsBtn').addEventListener('click', loadProducts);

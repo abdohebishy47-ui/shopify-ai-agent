@@ -20,7 +20,8 @@ class TelegramBotService:
 
     def _is_authorized(self, user_id: int) -> bool:
         if not self.allowed_users:
-            return True  # If not set, allow all (or recommend setting ID)
+            logger.warning("TELEGRAM_ALLOWED_USER_IDS is empty; denying Telegram user_id=%s by default.", user_id)
+            return False
         return user_id in self.allowed_users
 
     async def start_cmd(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -44,6 +45,10 @@ class TelegramBotService:
         await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
 
     async def help_cmd(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        user = update.effective_user
+        if not self._is_authorized(user.id):
+            await update.message.reply_text("⛔ غير مصرح لك باستخدام هذا البوت.")
+            return
         text = (
             "📖 **دليل الاستخدام السريع:**\n\n"
             "1️⃣ **لتعديل السعر:** فقط اذكر اسم المنتج والسعر الجديد.\n"
@@ -91,9 +96,9 @@ class TelegramBotService:
             result = await self.agent.execute_command(user_text)
             reply = result.get("message", "تم تنفيذ الأمر.")
             await update.message.reply_text(reply, parse_mode=ParseMode.MARKDOWN)
-        except Exception as e:
+        except Exception:
             logger.exception("Error executing agent command")
-            await update.message.reply_text(f"⚠️ حدث خطأ أثناء معالجة الأمر:\n`{str(e)}`", parse_mode=ParseMode.MARKDOWN)
+            await update.message.reply_text("⚠️ حدث خطأ أثناء معالجة الأمر. يرجى المحاولة مرة أخرى لاحقاً.")
 
     def build_application(self) -> Application:
         if not self.token:

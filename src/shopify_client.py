@@ -1,9 +1,18 @@
 import logging
+import math
 from typing import Any, Optional
 import httpx
 from src.config import settings
 
 logger = logging.getLogger("shopify_client")
+
+
+def _validate_positive_price(value: float | str, field_name: str = "price") -> float:
+    price = float(value)
+    if not math.isfinite(price) or price <= 0:
+        raise ValueError(f"{field_name} must be a positive finite number.")
+    return price
+
 
 class ShopifyClient:
     def __init__(self, store_url: Optional[str] = None, token: Optional[str] = None):
@@ -15,71 +24,82 @@ class ShopifyClient:
             "Content-Type": "application/json",
             "Accept": "application/json"
         }
+        self._http_client: Optional[httpx.AsyncClient] = None
 
-    def _client(self) -> httpx.AsyncClient:
-        return httpx.AsyncClient(headers=self.headers, timeout=20.0)
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                headers=self.headers,
+                timeout=20.0,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            )
+        return self._http_client
+
+    async def aclose(self) -> None:
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
 
     async def test_connection(self) -> dict[str, Any]:
         """Test API credentials against Shopify shop endpoint."""
-        async with self._client() as client:
-            url = f"{self.base_url}/shop.json"
-            response = await client.get(url)
-            if response.status_code == 200:
-                data = response.json().get("shop", {})
-                return {
-                    "success": True,
-                    "name": data.get("name"),
-                    "domain": data.get("domain"),
-                    "myshopify_domain": data.get("myshopify_domain"),
-                    "currency": data.get("currency")
-                }
+        client = self._get_client()
+        url = f"{self.base_url}/shop.json"
+        response = await client.get(url)
+        if response.status_code == 200:
+            data = response.json().get("shop", {})
             return {
-                "success": False,
-                "status_code": response.status_code,
-                "error": response.text
+                "success": True,
+                "name": data.get("name"),
+                "domain": data.get("domain"),
+                "myshopify_domain": data.get("myshopify_domain"),
+                "currency": data.get("currency")
             }
+        return {
+            "success": False,
+            "status_code": response.status_code,
+            "error": response.text
+        }
 
     async def list_products(self, limit: int = 50) -> list[dict[str, Any]]:
         """Fetch list of products with variants and images."""
-        async with self._client() as client:
-            url = f"{self.base_url}/products.json?limit={limit}"
-            response = await client.get(url)
-            if response.status_code == 200:
-                return response.json().get("products", [])
-            logger.error(f"Error fetching products: {response.text}")
-            return []
+        client = self._get_client()
+        url = f"{self.base_url}/products.json"
+        response = await client.get(url, params={"limit": max(1, min(limit, 250))})
+        if response.status_code == 200:
+            return response.json().get("products", [])
+        logger.error(f"Error fetching products: {response.text}")
+        return []
 
     async def search_products(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
         """Search products by title or keywords."""
         query = query.strip()
-        async with self._client() as client:
-            # First try exact/partial title search
-            url = f"{self.base_url}/products.json?title={query}&limit={limit}"
-            response = await client.get(url)
-            products = []
-            if response.status_code == 200:
-                products = response.json().get("products", [])
+        client = self._get_client()
+        # First try exact/partial title search
+        url = f"{self.base_url}/products.json"
+        response = await client.get(url, params={"title": query, "limit": max(1, min(limit, 50))})
+        products = []
+        if response.status_code == 200:
+            products = response.json().get("products", [])
 
-            # If no direct match, fetch latest and filter locally
-            if not products:
-                all_prods = await self.list_products(limit=50)
-                q_lower = query.lower()
-                products = [
-                    p for p in all_prods
-                    if q_lower in p.get("title", "").lower()
-                    or any(q_lower in tag.lower() for tag in p.get("tags", "").split(","))
-                ][:limit]
+        # If no direct match, fetch latest and filter locally
+        if not products:
+            all_prods = await self.list_products(limit=50)
+            q_lower = query.lower()
+            products = [
+                p for p in all_prods
+                if q_lower in p.get("title", "").lower()
+                or any(q_lower in tag.lower() for tag in p.get("tags", "").split(","))
+            ][:limit]
 
-            return products
+        return products
 
     async def get_product(self, product_id: int | str) -> Optional[dict[str, Any]]:
         """Get full product details by ID."""
-        async with self._client() as client:
-            url = f"{self.base_url}/products/{product_id}.json"
-            response = await client.get(url)
-            if response.status_code == 200:
-                return response.json().get("product")
-            return None
+        client = self._get_client()
+        url = f"{self.base_url}/products/{product_id}.json"
+        response = await client.get(url)
+        if response.status_code == 200:
+            return response.json().get("product")
+        return None
 
     async def update_variant_price(
         self,
@@ -88,22 +108,24 @@ class ShopifyClient:
         compare_at_price: Optional[float | str] = None
     ) -> bool:
         """Update price for a specific variant."""
-        async with self._client() as client:
-            url = f"{self.base_url}/variants/{variant_id}.json"
-            payload: dict[str, Any] = {
-                "variant": {
-                    "id": variant_id,
-                    "price": f"{float(price):.2f}"
-                }
+        validated_price = _validate_positive_price(price, "price")
+        client = self._get_client()
+        url = f"{self.base_url}/variants/{variant_id}.json"
+        payload: dict[str, Any] = {
+            "variant": {
+                "id": variant_id,
+                "price": f"{validated_price:.2f}"
             }
-            if compare_at_price is not None:
-                payload["variant"]["compare_at_price"] = f"{float(compare_at_price):.2f}"
+        }
+        if compare_at_price is not None:
+            validated_compare = _validate_positive_price(compare_at_price, "compare_at_price")
+            payload["variant"]["compare_at_price"] = f"{validated_compare:.2f}"
 
-            response = await client.put(url, json=payload)
-            if response.status_code == 200:
-                return True
-            logger.error(f"Failed to update variant price {variant_id}: {response.text}")
-            return False
+        response = await client.put(url, json=payload)
+        if response.status_code == 200:
+            return True
+        logger.error(f"Failed to update variant price {variant_id}: {response.text}")
+        return False
 
     async def update_product_price(
         self,
@@ -151,35 +173,35 @@ class ShopifyClient:
         body_html: Optional[str] = None
     ) -> dict[str, Any]:
         """Update SEO title, meta description, tags, and product body."""
-        async with self._client() as client:
-            url = f"{self.base_url}/products/{product_id}.json"
-            product_data: dict[str, Any] = {"id": product_id}
+        client = self._get_client()
+        url = f"{self.base_url}/products/{product_id}.json"
+        product_data: dict[str, Any] = {"id": product_id}
 
-            if seo_title:
-                product_data["metafields_global_title_tag"] = seo_title
-            if seo_description:
-                product_data["metafields_global_description_tag"] = seo_description
-            if tags:
-                if isinstance(tags, list):
-                    product_data["tags"] = ", ".join(tags)
-                else:
-                    product_data["tags"] = tags
-            if body_html:
-                product_data["body_html"] = body_html
+        if seo_title:
+            product_data["metafields_global_title_tag"] = seo_title
+        if seo_description:
+            product_data["metafields_global_description_tag"] = seo_description
+        if tags:
+            if isinstance(tags, list):
+                product_data["tags"] = ", ".join(tags)
+            else:
+                product_data["tags"] = tags
+        if body_html:
+            product_data["body_html"] = body_html
 
-            response = await client.put(url, json={"product": product_data})
-            if response.status_code == 200:
-                updated = response.json().get("product", {})
-                return {
-                    "success": True,
-                    "product_id": product_id,
-                    "title": updated.get("title"),
-                    "seo_title": updated.get("metafields_global_title_tag"),
-                    "seo_description": updated.get("metafields_global_description_tag"),
-                    "tags": updated.get("tags")
-                }
-            logger.error(f"Failed to update SEO for product {product_id}: {response.text}")
-            return {"success": False, "error": response.text}
+        response = await client.put(url, json={"product": product_data})
+        if response.status_code == 200:
+            updated = response.json().get("product", {})
+            return {
+                "success": True,
+                "product_id": product_id,
+                "title": updated.get("title"),
+                "seo_title": updated.get("metafields_global_title_tag"),
+                "seo_description": updated.get("metafields_global_description_tag"),
+                "tags": updated.get("tags")
+            }
+        logger.error(f"Failed to update SEO for product {product_id}: {response.text}")
+        return {"success": False, "error": "تعذر تحديث بيانات الـ SEO في Shopify."}
 
     async def create_product(
         self,
@@ -194,41 +216,43 @@ class ShopifyClient:
         images: Optional[list[str]] = None
     ) -> dict[str, Any]:
         """Create a new product on Shopify with pricing, SEO metadata, and category."""
-        async with self._client() as client:
-            url = f"{self.base_url}/products.json"
-            
-            variant: dict[str, Any] = {
-                "price": f"{float(price):.2f}"
+        validated_price = _validate_positive_price(price, "price")
+        client = self._get_client()
+        url = f"{self.base_url}/products.json"
+        
+        variant: dict[str, Any] = {
+            "price": f"{validated_price:.2f}"
+        }
+        if compare_at_price:
+            validated_compare = _validate_positive_price(compare_at_price, "compare_at_price")
+            variant["compare_at_price"] = f"{validated_compare:.2f}"
+
+        product_payload: dict[str, Any] = {
+            "title": title,
+            "body_html": body_html,
+            "vendor": "متجر الهدى",
+            "product_type": product_type or "ملابس وأزياء",
+            "variants": [variant]
+        }
+
+        if tags:
+            product_payload["tags"] = ", ".join(tags) if isinstance(tags, list) else tags
+        if seo_title:
+            product_payload["metafields_global_title_tag"] = seo_title
+        if seo_description:
+            product_payload["metafields_global_description_tag"] = seo_description
+        if images:
+            product_payload["images"] = [{"src": img} for img in images]
+
+        response = await client.post(url, json={"product": product_payload})
+        if response.status_code in [200, 201]:
+            created = response.json().get("product", {})
+            return {
+                "success": True,
+                "product_id": created.get("id"),
+                "title": created.get("title"),
+                "price": validated_price,
+                "handle": created.get("handle")
             }
-            if compare_at_price:
-                variant["compare_at_price"] = f"{float(compare_at_price):.2f}"
-
-            product_payload: dict[str, Any] = {
-                "title": title,
-                "body_html": body_html,
-                "vendor": "متجر الهدى",
-                "product_type": product_type or "ملابس وأزياء",
-                "variants": [variant]
-            }
-
-            if tags:
-                product_payload["tags"] = ", ".join(tags) if isinstance(tags, list) else tags
-            if seo_title:
-                product_payload["metafields_global_title_tag"] = seo_title
-            if seo_description:
-                product_payload["metafields_global_description_tag"] = seo_description
-            if images:
-                product_payload["images"] = [{"src": img} for img in images]
-
-            response = await client.post(url, json={"product": product_payload})
-            if response.status_code in [200, 201]:
-                created = response.json().get("product", {})
-                return {
-                    "success": True,
-                    "product_id": created.get("id"),
-                    "title": created.get("title"),
-                    "price": price,
-                    "handle": created.get("handle")
-                }
-            logger.error(f"Failed to create product: {response.text}")
-            return {"success": False, "error": response.text}
+        logger.error(f"Failed to create product: {response.text}")
+        return {"success": False, "error": "تعذر إنشاء المنتج في Shopify."}
